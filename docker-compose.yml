@@ -1,9 +1,10 @@
+
 name: concord
 
 # Shared by every Laravel service (IAM now; gate / HR / ticketing later).
 x-laravel-env: &laravel-env
-  APP_ENV: ${APP_ENV:-local}
-  APP_DEBUG: ${APP_DEBUG:-false}
+  APP_ENV: production
+  APP_DEBUG: "false"
   LOG_CHANNEL: stderr
   DB_CONNECTION: mysql
   DB_HOST: mysql
@@ -14,7 +15,7 @@ x-laravel-env: &laravel-env
   CACHE_STORE: redis
   QUEUE_CONNECTION: redis
   SESSION_DRIVER: array
-  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
 
 services:
   # The only thing published to the network. Serves the portal and routes /api/<service>/.
@@ -23,36 +24,29 @@ services:
     container_name: edge
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - ./infra/edge/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./infra/edge/snippets:/etc/nginx/snippets:ro
       - ./services/concord-frontend/dist:/usr/share/nginx/html:ro
+      - /opt/concord/shared/certs:/etc/nginx/certs:ro
     networks: [concord-net]
     restart: unless-stopped
 
-  # Shared base image (PHP + extensions + php.ini). Not run; only built:
-  #   docker compose build php-base
+  # Shared base image (PHP + extensions + php.ini). Not run; only built.
+  # docker compose build php-base
   php-base:
     profiles: ["build"]
     build:
       context: ./infra/php
-      args:
-        UID: ${HOST_UID:-1000}
-        GID: ${HOST_GID:-1000}
     image: concord/php:8.3
 
   iam:
     build:
       context: ./services/iam
-    image: concord/iam:dev
+    image: concord/iam:${IAM_IMAGE_TAG:-prod}
     container_name: iam
     working_dir: /var/www
-    volumes:
-      - ./services/iam:/var/www
-      # asqueue pattern: keep the image's vendor/ instead of reading it through the
-      # (slow) Windows bind mount. After changing composer.json/lock, rebuild with:
-      #   docker compose up -d --build -V iam
-      - /var/www/vendor
     environment:
       <<: *laravel-env
       APP_NAME: Concord IAM
@@ -90,13 +84,10 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       IAM_DB_PASSWORD: ${IAM_DB_PASSWORD}
-      HR_DB_PASSWORD: ${HR_DB_PASSWORD}
       CONCORD_DB_PASSWORD: ${CONCORD_DB_PASSWORD}
     volumes:
       - mysql-data:/var/lib/mysql
       - ./infra/mysql/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
-    ports:
-      - "127.0.0.1:3307:3306"   # local dev access only; remove for production
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
